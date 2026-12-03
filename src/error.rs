@@ -15,11 +15,25 @@ pub enum Error {
     Io(io::Error),
     Dbus(Box<zbus::Error>),
     Redb(Box<redb::Error>),
+    // The legacy (redb 2.x) engine, used for pre-0.2.0 stores
+    // during migration and as the fallback opener. Reports under
+    // the same D-Bus name as Redb: clients cannot and need not
+    // tell the two engines apart.
+    Redb2(Box<redb2::Error>),
     Gpg(String),
     // pass is not initialized
     NotInitialized,
     InvalidSession,
     PermissionDenied,
+    // The item or collection is locked (Secret Service spec:
+    // org.freedesktop.Secret.Error.IsLocked)
+    IsLocked,
+    // Session cryptography failure (bad DH value, malformed
+    // ciphertext, bad padding)
+    Crypto(String),
+    // A stored metadata database could not be migrated and the
+    // store was refused (see migrate.rs)
+    Migration(String),
 }
 
 // Implement Display for Error (required for std::error::Error)
@@ -29,10 +43,14 @@ impl fmt::Display for Error {
             Error::Io(e) => write!(f, "I/O Error: {e}"),
             Error::Dbus(e) => write!(f, "D-Bus Error: {e}"),
             Error::Redb(e) => write!(f, "ReDB Error: {e}"),
+            Error::Redb2(e) => write!(f, "ReDB Error: {e}"),
             Error::Gpg(e) => write!(f, "GPG Error: {e}"),
             Error::NotInitialized => write!(f, "Pass is not initialized"),
             Error::InvalidSession => write!(f, "Invalid secret service session"),
             Error::PermissionDenied => write!(f, "Access denied"),
+            Error::IsLocked => write!(f, "The object is locked"),
+            Error::Crypto(e) => write!(f, "Session cryptography error: {e}"),
+            Error::Migration(e) => write!(f, "Store migration refused: {e}"),
         }
     }
 }
@@ -67,6 +85,26 @@ impl From<redb::Error> for Error {
     }
 }
 
+impl From<redb2::Error> for Error {
+    fn from(value: redb2::Error) -> Self {
+        Self::Redb2(Box::new(value))
+    }
+}
+
+// The engines' Builder methods report DatabaseError directly
+// (not wrapped in the top-level Error); fold it in.
+impl From<redb::DatabaseError> for Error {
+    fn from(value: redb::DatabaseError) -> Self {
+        Self::Redb(Box::new(value.into()))
+    }
+}
+
+impl From<redb2::DatabaseError> for Error {
+    fn from(value: redb2::DatabaseError) -> Self {
+        Self::Redb2(Box::new(value.into()))
+    }
+}
+
 // Allow using `?` in D-Bus handlers returning zbus::fdo::Error
 impl From<Error> for fdo::Error {
     fn from(err: Error) -> Self {
@@ -74,10 +112,18 @@ impl From<Error> for fdo::Error {
             Error::Io(e) => fdo::Error::IOError(e.to_string()),
             Error::Dbus(e) => fdo::Error::Failed(e.to_string()),
             Error::Redb(e) => fdo::Error::Failed(e.to_string()),
+            Error::Redb2(e) => fdo::Error::Failed(e.to_string()),
             Error::Gpg(e) => fdo::Error::Failed(e),
             Error::NotInitialized => fdo::Error::Failed("Pass is not initialized".to_string()),
             Error::InvalidSession => fdo::Error::Failed("Invalid session".to_string()),
             Error::PermissionDenied => fdo::Error::AccessDenied("Access denied".to_string()),
+            // fdo::Error has no IsLocked variant; property setters
+            // (the fdo-typed surface) report it as a failure whose
+            // message names the lock. Method replies go through
+            // the DBusError impl below and keep the spec name.
+            Error::IsLocked => fdo::Error::Failed("The object is locked".to_string()),
+            Error::Crypto(e) => fdo::Error::InvalidArgs(e),
+            Error::Migration(e) => fdo::Error::Failed(e),
         }
     }
 }
@@ -91,10 +137,16 @@ impl Error {
             Error::Io(_) => "org.freedesktop.DBus.Error.IOError",
             Error::Dbus(_) => "org.freedesktop.zbus.Error",
             Error::Redb(_) => "me.grimsteel.PassSecretService.ReDBError",
+            Error::Redb2(_) => "me.grimsteel.PassSecretService.ReDBError",
             Error::Gpg(_) => "me.grimsteel.PassSecretService.GPGError",
             Error::NotInitialized => "me.grimsteel.PassSecretService.PassNotInitialized",
             Error::InvalidSession => "org.freedesktop.Secret.Error.NoSession",
             Error::PermissionDenied => "org.freedesktop.DBus.Error.AccessDenied",
+            Error::IsLocked => "org.freedesktop.Secret.Error.IsLocked",
+            // A malformed DH value or ciphertext is the client's
+            // bad argument, reported with the standard name.
+            Error::Crypto(_) => "org.freedesktop.DBus.Error.InvalidArgs",
+            Error::Migration(_) => "me.grimsteel.PassSecretService.MigrationError",
         })
     }
     pub fn description(&self) -> Option<&str> {
@@ -104,6 +156,8 @@ impl Error {
                 _ => None,
             },
             Error::Gpg(e) => Some(e.as_str()),
+            Error::Crypto(e) => Some(e.as_str()),
+            Error::Migration(e) => Some(e.as_str()),
             _ => None,
         }
     }
@@ -153,24 +207,13 @@ impl<T> OptionNoneNotFound<T> for Option<T> {
     }
 }
 
-macro_rules! raise_nonexistent_table {
-    ($expression:expr) => {
-        raise_nonexistent_table!(
-            $expression,
-            Err(io::Error::from(io::ErrorKind::NotFound).into())
-        )
-    };
-    ($expression:expr, $default:expr) => {
-        match $expression {
-            Ok(t) => t,
-            Err(redb::TableError::TableDoesNotExist(_)) => {
-                return $default;
-            }
-            Err(e) => return Err(e).into_result(),
-        }
-    };
-}
-pub(crate) use raise_nonexistent_table;
+// NOTE (0.2.0): the raise_nonexistent_table! macro that lived
+// here was removed. It was written against a single redb
+// engine's TableError; the dual-engine store bodies in
+// secret_store.rs now use the per-engine `table_or` helper,
+// which expresses the same semantics (missing table -> the
+// caller's early return, or NotFound via OptionNoneNotFound)
+// for both engines.
 
 #[cfg(test)]
 mod tests {
@@ -281,5 +324,30 @@ mod tests {
         assert!(matches!(fdo_err, fdo::Error::AccessDenied(_)));
         let fdo_err = fdo::Error::from(Error::InvalidSession);
         assert!(matches!(fdo_err, fdo::Error::Failed(_)));
+    }
+
+    // Validation: the 0.2.0 variants map to their wire names --
+    // IsLocked is the spec's own error name, Crypto reports as
+    // InvalidArgs (the bad value came from the client), Migration
+    // keeps the project's heritage prefix.
+    #[test]
+    fn dbus_error_names_for_new_variants() {
+        assert_eq!(
+            name(&Error::IsLocked),
+            "org.freedesktop.Secret.Error.IsLocked"
+        );
+        assert_eq!(
+            name(&Error::Crypto("bad iv".to_owned())),
+            "org.freedesktop.DBus.Error.InvalidArgs"
+        );
+        assert_eq!(
+            name(&Error::Migration("store 'x' refused".to_owned())),
+            "me.grimsteel.PassSecretService.MigrationError"
+        );
+        assert_eq!(Error::IsLocked.to_string(), "The object is locked");
+        assert_eq!(
+            Error::Crypto("bad iv".to_owned()).description(),
+            Some("bad iv")
+        );
     }
 }

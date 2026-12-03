@@ -2,8 +2,11 @@ use dbus_server::service::Service;
 use pass::PasswordStore;
 use zbus::Connection;
 
+mod crypto;
+mod db;
 mod dbus_server;
 mod error;
+mod migrate;
 mod pass;
 mod redb_imps;
 mod secret_store;

@@ -1,6 +1,6 @@
 [package]
 name = "qompass-hold"
-version = "0.1.1"
+version = "0.2.0"
 authors = ["Matt A. Porter <map@qompass.ai>"]
 edition = "2024"
 license = "Apache-2.0"
@@ -10,10 +10,20 @@ documentation = "https://docs.rs/qompass-hold"
 
 
 [dependencies]
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
 futures-util = "0.3.31"
+hkdf = "0.12"
 nanoid = "0.5"
-redb = "2.5.0"
+num-bigint = "0.4"
+redb = "5"
+# Legacy reader, kept under an alias: it reads the pre-0.2.0
+# (redb 2.x format) metadata stores so they can be migrated to
+# the redb 5 format, and serves as the fallback opener when a
+# migration cannot complete. See src/migrate.rs.
+redb2 = { package = "redb", version = "2.6" }
 serde = "1.0.219"
+sha2 = "0.10"
 tokio = { version = "1.44.2", features = [
   "fs",
   "rt",
@@ -23,6 +33,10 @@ tokio = { version = "1.44.2", features = [
   "io-util",
 ] }
 zbus = { version = "6", default-features = false, features = ["tokio", "service", "proxy"] }
+
+[dev-dependencies]
+# test fixture stores (migration corpus, store tests)
+tempfile = "3"
 
 [profile.release]
 codegen-units = 1

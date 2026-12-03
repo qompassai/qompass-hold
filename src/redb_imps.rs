@@ -6,8 +6,6 @@ use std::{
     io::{self, Cursor, Read, Write},
 };
 
-use redb::{TypeName, Value};
-
 /// decode a variable length integer
 fn decode_int<T: Read>(data: &mut T) -> io::Result<usize> {
     let mut byte_buf = [0];
@@ -128,91 +126,107 @@ fn test_encode_int() {
 #[derive(Debug)]
 pub struct RedbHashMap<K: Debug, V: Debug>(K, V);
 
-impl<K, V> Value for RedbHashMap<K, V>
-where
-    K: Value,
-    V: Value,
-    for<'a> K::SelfType<'a>: Hash + Eq,
-{
-    type SelfType<'a>
-        = HashMap<K::SelfType<'a>, V::SelfType<'a>>
-    where
-        Self: 'a;
+// The Value impl is stamped once per redb engine version (redb 5
+// for current stores, redb2 for legacy stores under migration).
+// The byte format is defined by encode_int/decode_int above and
+// is IDENTICAL for both stamps -- that identity is what makes the
+// dump/load migration a pure copy, and the migration's
+// entry-by-entry verification proves it on every store.
+macro_rules! impl_redb_hash_map_value {
+    ($krate:ident) => {
+        impl<K, V> $krate::Value for RedbHashMap<K, V>
+        where
+            K: $krate::Value,
+            V: $krate::Value,
+            for<'a> K::SelfType<'a>: Hash + Eq,
+        {
+            type SelfType<'a>
+                = HashMap<K::SelfType<'a>, V::SelfType<'a>>
+            where
+                Self: 'a;
 
-    type AsBytes<'a>
-        = Vec<u8>
-    where
-        Self: 'a;
+            type AsBytes<'a>
+                = Vec<u8>
+            where
+                Self: 'a;
 
-    fn fixed_width() -> Option<usize> {
-        None
-    }
-
-    fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
-    where
-        Self: 'a,
-    {
-        let mut buf = Cursor::new(data);
-        let len = decode_int(&mut buf).unwrap();
-        let mut map = HashMap::with_capacity(len);
-
-        for _ in 0..len {
-            let key_len = K::fixed_width().unwrap_or_else(|| decode_int(&mut buf).unwrap());
-            // decode the key
-            let p = buf.position() as usize;
-            let key = K::from_bytes(&data[p..p + key_len]);
-            buf.set_position((p + key_len) as u64);
-
-            let val_len = V::fixed_width().unwrap_or_else(|| decode_int(&mut buf).unwrap());
-            let p = buf.position() as usize;
-            let val = V::from_bytes(&data[p..p + val_len]);
-            buf.set_position((p + val_len) as u64);
-
-            map.insert(key, val);
-        }
-
-        map
-    }
-
-    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
-    where
-        Self: 'a,
-        Self: 'b,
-    {
-        let len = value.len();
-        // guesstimation
-        let mut buf = Vec::with_capacity(len * 2);
-        encode_int(len, &mut buf).unwrap();
-
-        for (k, v) in value.iter() {
-            let key_bytes = K::as_bytes(k);
-            let key_ref = key_bytes.as_ref();
-            let val_bytes = V::as_bytes(v);
-            let val_ref = val_bytes.as_ref();
-
-            // we need to encode the length if it's not fixed
-            if K::fixed_width().is_none() {
-                encode_int(key_ref.len(), &mut buf).unwrap();
+            fn fixed_width() -> Option<usize> {
+                None
             }
-            buf.extend_from_slice(key_ref);
 
-            if V::fixed_width().is_none() {
-                encode_int(val_ref.len(), &mut buf).unwrap();
+            fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
+            where
+                Self: 'a,
+            {
+                let mut buf = Cursor::new(data);
+                let len = decode_int(&mut buf).unwrap();
+                let mut map = HashMap::with_capacity(len);
+
+                for _ in 0..len {
+                    let key_len = K::fixed_width().unwrap_or_else(|| decode_int(&mut buf).unwrap());
+                    // decode the key
+                    let p = buf.position() as usize;
+                    let key = K::from_bytes(&data[p..p + key_len]);
+                    buf.set_position((p + key_len) as u64);
+
+                    let val_len = V::fixed_width().unwrap_or_else(|| decode_int(&mut buf).unwrap());
+                    let p = buf.position() as usize;
+                    let val = V::from_bytes(&data[p..p + val_len]);
+                    buf.set_position((p + val_len) as u64);
+
+                    map.insert(key, val);
+                }
+
+                map
             }
-            buf.extend_from_slice(val_ref);
+
+            fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
+            where
+                Self: 'a,
+                Self: 'b,
+            {
+                let len = value.len();
+                // guesstimation
+                let mut buf = Vec::with_capacity(len * 2);
+                encode_int(len, &mut buf).unwrap();
+
+                for (k, v) in value.iter() {
+                    let key_bytes = K::as_bytes(k);
+                    let key_ref = key_bytes.as_ref();
+                    let val_bytes = V::as_bytes(v);
+                    let val_ref = val_bytes.as_ref();
+
+                    // we need to encode the length if it's not fixed
+                    if K::fixed_width().is_none() {
+                        encode_int(key_ref.len(), &mut buf).unwrap();
+                    }
+                    buf.extend_from_slice(key_ref);
+
+                    if V::fixed_width().is_none() {
+                        encode_int(val_ref.len(), &mut buf).unwrap();
+                    }
+                    buf.extend_from_slice(val_ref);
+                }
+
+                buf
+            }
+
+            fn type_name() -> $krate::TypeName {
+                $krate::TypeName::new(&format!(
+                    "HashMap<{}, {}>",
+                    type_name::<K>(),
+                    type_name::<V>()
+                ))
+            }
         }
-
-        buf
-    }
-
-    fn type_name() -> TypeName {
-        TypeName::new(&format!(
-            "HashMap<{}, {}>",
-            type_name::<K>(),
-            type_name::<V>()
-        ))
-    }
+    };
 }
+impl_redb_hash_map_value!(redb);
+impl_redb_hash_map_value!(redb2);
+
+// The unit tests below exercise the current engine's stamp.
+#[cfg(test)]
+use redb::Value as _;
 
 #[test]
 fn test_redb_hashmap() {

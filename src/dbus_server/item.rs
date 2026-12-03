@@ -50,6 +50,16 @@ impl<'a> Item<'a> {
         header: &Header<'_>,
         session: &InterfaceDeref<'_, Session>,
     ) -> Result<Secret> {
+        // a locked item (or an item in a locked collection) may
+        // not be read (spec section 8) -- this is the single
+        // choke point for Item.GetSecret and Service.GetSecrets
+        if self
+            .store
+            .is_item_locked(&self.collection_id, &self.id)
+            .await
+        {
+            return Err(Error::IsLocked);
+        }
         let secret_value = self
             .store
             .read_secret(&self.collection_id, &self.id, true)
@@ -66,6 +76,14 @@ impl Item<'static> {
         #[zbus(connection)] connection: &Connection,
         #[zbus(object_server)] object_server: &ObjectServer,
     ) -> Result<ObjectPath<'_>> {
+        // a locked item may not be modified (spec section 8)
+        if self
+            .store
+            .is_item_locked(&self.collection_id, &self.id)
+            .await
+        {
+            return Err(Error::IsLocked);
+        }
         // delete from the stoer
         self.store
             .delete_secret(self.collection_id.clone(), self.id.clone())
@@ -116,6 +134,14 @@ impl Item<'static> {
         #[zbus(header)] header: Header<'_>,
         #[zbus(object_server)] object_server: &ObjectServer,
     ) -> Result<()> {
+        // a locked item may not be modified (spec section 8)
+        if self
+            .store
+            .is_item_locked(&self.collection_id, &self.id)
+            .await
+        {
+            return Err(Error::IsLocked);
+        }
         let secret_value =
             try_interface(object_server.interface::<_, Session>(&secret.session).await)?
                 .ok_or(Error::InvalidSession)?
@@ -135,7 +161,9 @@ impl Item<'static> {
 
     #[zbus(property)]
     async fn locked(&self) -> bool {
-        false
+        self.store
+            .is_item_locked(&self.collection_id, &self.id)
+            .await
     }
 
     #[zbus(property)]
@@ -153,6 +181,13 @@ impl Item<'static> {
         attributes: HashMap<String, String>,
         //#[zbus(connection)] connection: &Connection
     ) -> fdo::Result<()> {
+        if self
+            .store
+            .is_item_locked(&self.collection_id, &self.id)
+            .await
+        {
+            return Err(Error::IsLocked.into());
+        }
         self.store
             .set_secret_attrs(self.collection_id.clone(), self.id.clone(), attributes)
             .await?;
@@ -176,6 +211,13 @@ impl Item<'static> {
         label: String,
         //#[zbus(connection)] connection: &Connection
     ) -> fdo::Result<()> {
+        if self
+            .store
+            .is_item_locked(&self.collection_id, &self.id)
+            .await
+        {
+            return Err(Error::IsLocked.into());
+        }
         self.store
             .set_secret_label(self.collection_id.clone(), self.id.clone(), label)
             .await?;

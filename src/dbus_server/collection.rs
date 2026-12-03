@@ -43,6 +43,10 @@ impl Collection<'static> {
         #[zbus(connection)] connection: &Connection,
         #[zbus(object_server)] object_server: &ObjectServer,
     ) -> Result<ObjectPath<'_>> {
+        // a locked collection may not be modified (spec section 8)
+        if self.store.is_collection_locked(&self.id).await {
+            return Err(Error::IsLocked);
+        }
         let secrets = self.store.list_secrets(&self.id).await?;
 
         if let Some(path) = collection_path(&*self.id) {
@@ -108,6 +112,10 @@ impl Collection<'static> {
         #[zbus(object_server)] object_server: &ObjectServer,
         #[zbus(header)] header: Header<'_>,
     ) -> Result<(ObjectPath<'_>, ObjectPath<'_>)> {
+        // a locked collection may not be modified (spec section 8)
+        if self.store.is_collection_locked(&self.id).await {
+            return Err(Error::IsLocked);
+        }
         let secret_value =
             try_interface(object_server.interface::<_, Session>(&secret.session).await)?
                 .ok_or(Error::InvalidSession)?
@@ -199,14 +207,16 @@ impl Collection<'static> {
 
     #[zbus(property)]
     async fn set_label(&mut self, label: String) -> fdo::Result<()> {
+        if self.store.is_collection_locked(&self.id).await {
+            return Err(Error::IsLocked.into());
+        }
         self.store.set_label(self.id.clone(), label).await?;
         Ok(())
     }
 
     #[zbus(property)]
     async fn locked(&self) -> bool {
-        // we don't support locking
-        false
+        self.store.is_collection_locked(&self.id).await
     }
 
     #[zbus(property)]

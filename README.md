@@ -27,12 +27,30 @@ Design notes:
 
 - Secret values are never stored in the metadata databases --
   only `pass` entries hold them, one GPG-encrypted file per item.
-- Sessions use the `plain` algorithm; encrypted
-  (`dh-ietf1024-sha256-aes128-cbc-pkcs7`) sessions are not
-  supported yet.
-- Collections are never locked: `Lock`/`Unlock` report success
-  without locking, matching a `pass` store guarded by the user's
-  gpg-agent.
+- Sessions support both the `plain` algorithm and encrypted
+  `dh-ietf1024-sha256-aes128-cbc-pkcs7` sessions (Diffie-Hellman
+  over the 1024-bit MODP group, HKDF-SHA256 key derivation,
+  AES-128-CBC transfer encryption), as the spec defines.
+- Collections and items can be locked: `Lock`/`Unlock` (and
+  `LockService`/`UnlockService`) maintain real lock state, and a
+  locked object refuses reads and modifications with
+  `org.freedesktop.Secret.Error.IsLocked` until it is unlocked.
+  Unlocking a collection runs through the spec's Prompt
+  interface; the prompt is driven by gpg-agent -- a collection
+  unlocks only when one of its secrets actually decrypts with
+  the user's key, so the pinentry dialog is the prompt. Lock
+  state is held in memory: a restarted service starts unlocked,
+  with the GPG key remaining the durable protection.
+- The metadata store runs on redb 5. Stores written by the
+  redb 2 era are migrated automatically on first open:
+  the old store is dumped with the legacy reader, validated,
+  rewritten under redb 5, and verified entry-by-entry before
+  the new file replaces it; the pre-migration store is kept
+  alongside as a `.v2bak` backup. A store that fails integrity
+  or consistency checks is refused by name rather than carried,
+  and if the migration machinery itself fails, the service
+  falls back to reading the original store with the legacy
+  reader instead of touching it.
 
 ## Running
 

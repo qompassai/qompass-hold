@@ -12,12 +12,21 @@ use zbus::{
     names::OwnedUniqueName,
 };
 
-use crate::error::{Error, Result};
+use crate::{
+    crypto,
+    error::{Error, Result},
+};
 
 use super::utils::{Secret, try_interface};
 
+#[derive(Debug)]
 pub enum SessionAlgorithm {
     Plain,
+    Dh {
+        /// The 128-bit AES session key derived during OpenSession
+        /// (see crypto.rs for the negotiation).
+        key: [u8; 16],
+    },
 }
 
 pub struct Session {
@@ -73,8 +82,11 @@ impl Session {
             return Err(Error::PermissionDenied);
         }
 
-        match self.alg {
+        match &self.alg {
             SessionAlgorithm::Plain => Ok(secret.value),
+            SessionAlgorithm::Dh { key } => {
+                crypto::decrypt_session_value(key, &secret.parameters, &secret.value)
+            }
         }
     }
 
@@ -84,13 +96,22 @@ impl Session {
             return Err(Error::PermissionDenied);
         }
 
-        match self.alg {
+        match &self.alg {
             SessionAlgorithm::Plain => Ok(Secret {
                 session: self.path.clone(),
                 parameters: vec![],
                 value: secret,
                 content_type: "text/plain".into(),
             }),
+            SessionAlgorithm::Dh { key } => {
+                let (iv, ciphertext) = crypto::encrypt_session_value(key, &secret)?;
+                Ok(Secret {
+                    session: self.path.clone(),
+                    parameters: iv,
+                    value: ciphertext,
+                    content_type: "text/plain".into(),
+                })
+            }
         }
     }
 }
