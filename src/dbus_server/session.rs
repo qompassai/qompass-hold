@@ -5,12 +5,11 @@ use tokio::{
     task,
 };
 use zbus::{
-    Connection, ObjectServer,
+    Connection, ObjectServer, OwnedObjectPath,
     fdo::{self, DBusProxy},
     interface,
     message::Header,
     names::OwnedUniqueName,
-    zvariant::OwnedObjectPath,
 };
 
 use crate::error::{Error, Result};

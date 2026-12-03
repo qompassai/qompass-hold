@@ -109,14 +109,14 @@ impl Error {
     }
 }
 
-// zbus 5 requires method error types to implement DBusError.
+// zbus requires method error types to implement DBusError.
 // The trait delegates to the hand-written mapping above so the
 // error names clients see (including the NotFound → NoSuchObject
 // special case) are exactly the ones dbus_error_name has always
 // produced; the reply body is the error's Display text.
 impl DBusError for Error {
     fn create_reply(&self, msg: &Header<'_>) -> zbus::Result<Message> {
-        Message::error(msg, self.name())?.build(&self.to_string())
+        Message::error(msg, self.name()).build(&self.to_string())
     }
 
     fn name(&self) -> ErrorName<'_> {

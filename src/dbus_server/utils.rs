@@ -1,7 +1,7 @@
 use std::{fmt::Display, io, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, Type};
+use zbus::{ObjectPath, OwnedObjectPath, zvariant::Type};
 
 pub const EMPTY_PATH: ObjectPath = ObjectPath::from_static_str_unchecked("/");
 

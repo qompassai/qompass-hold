@@ -10,6 +10,41 @@
 ![Repository Views](https://komarev.com/ghpvc/?username=qompassai-qompass-hold)
 ![GitHub all releases](https://img.shields.io/github/downloads/qompassai/qompass-hold/total?style=flat-square)
 
+## About
+
+`qompass-hold` is a Rust implementation of the freedesktop
+[Secret Service API](https://specifications.freedesktop.org/secret-service/),
+backed by [`pass`](https://www.passwordstore.org/) and
+[redb](https://www.redb.org/). It serves `org.freedesktop.secrets`
+on the session bus: applications that speak the Secret Service
+protocol store and retrieve secrets, while the secret values
+themselves stay in the user's existing `pass` store, encrypted
+with their GPG key. Collection metadata (labels, aliases, item
+attributes) lives in redb databases inside the store's
+`secret-service/` directory.
+
+Design notes:
+
+- Secret values are never stored in the metadata databases --
+  only `pass` entries hold them, one GPG-encrypted file per item.
+- Sessions use the `plain` algorithm; encrypted
+  (`dh-ietf1024-sha256-aes128-cbc-pkcs7`) sessions are not
+  supported yet.
+- Collections are never locked: `Lock`/`Unlock` report success
+  without locking, matching a `pass` store guarded by the user's
+  gpg-agent.
+
+## Running
+
+Shipped integration files:
+
+- `systemd/user/qpass-secret.service` -- user service unit;
+  registers the `org.freedesktop.secrets` bus name
+- `apparmor.d/local-qompass-secret` -- AppArmor profile
+
+`make harden` installs the AppArmor profile and restarts the
+user service.
+
 <details>
   <summary style="font-size: 1.4em; font-weight: bold; padding: 15px; background: #667eea; color: white; border-radius: 10px; cursor: pointer; margin: 10px 0;">
     <strong>▶️ Qompass AI Quick Start</strong>

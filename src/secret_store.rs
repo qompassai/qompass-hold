@@ -38,7 +38,6 @@ pub const NANOID_ALPHABET: [char; 63] = [
     '5', '6', '7', '8', '9', '_',
 ];
 
-type RedbResult<T> = std::result::Result<T, redb::Error>;
 /// open a db contained within the given PasswordStore
 async fn open_db(pass: &PasswordStore, path: impl AsRef<Path>) -> Result<Database> {
     let db_file = pass.open_file(path).await?.into_std().await;
@@ -96,12 +95,12 @@ pub fn search_collection(attrs: &HashMap<String, String>, db: &Database) -> Resu
         .into_result()?;
 
     // filter the items from there
-    Ok(initial_matches
-        .map(|r| -> RedbResult<_> {
-            let secret_id_guard = r?;
+    initial_matches
+        .map(|r| -> Result<_> {
+            let secret_id_guard = r.into_result()?;
             let secret_id = secret_id_guard.value();
             // get the attributes for this secret
-            if let Some(secret_attrs) = attributes_reverse.get(secret_id)? {
+            if let Some(secret_attrs) = attributes_reverse.get(secret_id).into_result()? {
                 let secret_attrs = secret_attrs.value();
                 // make sure it's a subset of the remaining `attrs`
                 for (k, v) in attr_iter.clone() {
@@ -115,7 +114,7 @@ pub fn search_collection(attrs: &HashMap<String, String>, db: &Database) -> Resu
             }
         })
         .filter_map(|item| item.transpose())
-        .collect::<RedbResult<Vec<_>>>()?)
+        .collect::<Result<Vec<_>>>()
 }
 
 #[derive(Debug, Clone)]
@@ -176,16 +175,18 @@ impl<'a> SecretStore<'a> {
 
     pub async fn set_label(&self, collection_id: Arc<String>, label: String) -> Result {
         let db = self.db.clone();
-        Ok(spawn_blocking(move || -> RedbResult<_> {
-            let tx = db.begin_write()?;
-            let mut table = tx.open_table(LABELS_TABLE)?;
-            table.insert(collection_id.as_str(), &*label)?;
+        spawn_blocking(move || -> Result<_> {
+            let tx = db.begin_write().into_result()?;
+            let mut table = tx.open_table(LABELS_TABLE).into_result()?;
+            table
+                .insert(collection_id.as_str(), &*label)
+                .into_result()?;
             drop(table);
-            tx.commit()?;
+            tx.commit().into_result()?;
             Ok(())
         })
         .await
-        .unwrap()?)
+        .unwrap()
     }
 
     /// returns a hashmap of collection id to vec of aliases
@@ -198,17 +199,17 @@ impl<'a> SecretStore<'a> {
                 tx.open_multimap_table(ALIASES_TABLE_REVERSE),
                 Ok(HashMap::new())
             );
-            Ok(table
+            table
                 .iter()
                 .into_result()?
                 .map(|i| {
-                    let (target, aliases) = i?;
+                    let (target, aliases) = i.into_result()?;
                     let aliases = aliases
-                        .map(|a| RedbResult::Ok(a?.value().to_owned()))
-                        .collect::<RedbResult<Vec<_>>>()?;
+                        .map(|a| Ok(a.into_result()?.value().to_owned()))
+                        .collect::<Result<Vec<_>>>()?;
                     Ok((target.value().to_owned(), aliases))
                 })
-                .collect::<RedbResult<_>>()?)
+                .collect::<Result<_>>()
         })
         .await
         .unwrap()
@@ -227,11 +228,11 @@ impl<'a> SecretStore<'a> {
                 raise_nonexistent_table!(tx.open_multimap_table(ALIASES_TABLE_REVERSE));
 
             // get the aliases for this collection and stringify each one
-            Ok(aliases_reverse
+            aliases_reverse
                 .get(collection_id.as_str())
                 .into_result()?
-                .map(|el| Ok(el?.value().to_owned()))
-                .collect::<RedbResult<Vec<_>>>()?)
+                .map(|el| Ok(el.into_result()?.value().to_owned()))
+                .collect::<Result<Vec<_>>>()
         })
         .await
         .unwrap()
@@ -257,31 +258,39 @@ impl<'a> SecretStore<'a> {
 
     pub async fn set_alias(&self, alias: Arc<String>, target: Option<String>) -> Result {
         let db = self.db.clone();
-        Ok(spawn_blocking(move || -> RedbResult<_> {
+        spawn_blocking(move || -> Result<_> {
             // open the aliases table
-            let tx = db.begin_write()?;
-            let mut aliases = tx.open_table(ALIASES_TABLE)?;
-            let mut aliases_reverse = tx.open_multimap_table(ALIASES_TABLE_REVERSE)?;
+            let tx = db.begin_write().into_result()?;
+            let mut aliases = tx.open_table(ALIASES_TABLE).into_result()?;
+            let mut aliases_reverse = tx
+                .open_multimap_table(ALIASES_TABLE_REVERSE)
+                .into_result()?;
 
             // remove this alias from its old target's alias list
-            if let Some(old_target) = aliases.get(alias.as_str())? {
-                aliases_reverse.remove(old_target.value(), alias.as_str())?;
+            if let Some(old_target) = aliases.get(alias.as_str()).into_result()? {
+                aliases_reverse
+                    .remove(old_target.value(), alias.as_str())
+                    .into_result()?;
             }
 
             if let Some(target) = target {
-                aliases.insert(alias.as_str(), target.as_str())?;
-                aliases_reverse.insert(target.as_str(), alias.as_str())?;
+                aliases
+                    .insert(alias.as_str(), target.as_str())
+                    .into_result()?;
+                aliases_reverse
+                    .insert(target.as_str(), alias.as_str())
+                    .into_result()?;
             } else {
                 // remove it
-                aliases.remove(alias.as_str())?;
+                aliases.remove(alias.as_str()).into_result()?;
             }
             drop(aliases);
             drop(aliases_reverse);
-            tx.commit()?;
+            tx.commit().into_result()?;
             Ok(())
         })
         .await
-        .unwrap()?)
+        .unwrap()
     }
 
     pub async fn collections(&self) -> Vec<String> {
@@ -305,11 +314,13 @@ impl<'a> SecretStore<'a> {
 
         let db = self.db.clone();
 
-        let collection_id = spawn_blocking(move || -> RedbResult<_> {
-            let tx = db.begin_write()?;
-            let mut aliases = tx.open_table(ALIASES_TABLE)?;
-            let mut aliases_reverse = tx.open_multimap_table(ALIASES_TABLE_REVERSE)?;
-            let mut labels = tx.open_table(LABELS_TABLE)?;
+        let collection_id = spawn_blocking(move || -> Result<_> {
+            let tx = db.begin_write().into_result()?;
+            let mut aliases = tx.open_table(ALIASES_TABLE).into_result()?;
+            let mut aliases_reverse = tx
+                .open_multimap_table(ALIASES_TABLE_REVERSE)
+                .into_result()?;
+            let mut labels = tx.open_table(LABELS_TABLE).into_result()?;
 
             let had_provided_label = label.is_some();
             let label = label
@@ -318,13 +329,13 @@ impl<'a> SecretStore<'a> {
 
             // an existing alias
             let existing_id = if let Some(alias) = alias.as_ref() {
-                if let Some(collection_id) = aliases.get(alias.as_str())? {
+                if let Some(collection_id) = aliases.get(alias.as_str()).into_result()? {
                     let id = collection_id.value();
 
                     // update the label if we were given one or there isn't one already
                     // in the 2nd case, it just becomes Untitled Collection
-                    if had_provided_label || labels.get(id)?.is_none() {
-                        labels.insert(id, label.as_ref())?;
+                    if had_provided_label || labels.get(id).into_result()?.is_none() {
+                        labels.insert(id, label.as_ref()).into_result()?;
                     }
 
                     Some(id.to_string())
@@ -344,12 +355,18 @@ impl<'a> SecretStore<'a> {
                 // set the label and alias
                 if let Some(alias) = alias.as_ref() {
                     // remove this alias from its old target's alias list
-                    if let Some(old_target) = aliases.insert(alias.as_str(), id.as_str())? {
-                        aliases_reverse.remove(old_target.value(), alias.as_str())?;
+                    if let Some(old_target) =
+                        aliases.insert(alias.as_str(), id.as_str()).into_result()?
+                    {
+                        aliases_reverse
+                            .remove(old_target.value(), alias.as_str())
+                            .into_result()?;
                     }
-                    aliases_reverse.insert(id.as_str(), alias.as_str())?;
+                    aliases_reverse
+                        .insert(id.as_str(), alias.as_str())
+                        .into_result()?;
                 }
-                labels.insert(id.as_str(), label.as_ref())?;
+                labels.insert(id.as_str(), label.as_ref()).into_result()?;
 
                 id
             };
@@ -357,7 +374,7 @@ impl<'a> SecretStore<'a> {
             drop(aliases);
             drop(aliases_reverse);
             drop(labels);
-            tx.commit()?;
+            tx.commit().into_result()?;
 
             Ok(id)
         })
@@ -392,26 +409,31 @@ impl<'a> SecretStore<'a> {
         let db = self.db.clone();
 
         // remove entries from our db
-        spawn_blocking(move || -> RedbResult<_> {
-            let tx = db.begin_write()?;
+        spawn_blocking(move || -> Result<_> {
+            let tx = db.begin_write().into_result()?;
 
-            let mut aliases = tx.open_table(ALIASES_TABLE)?;
-            let mut aliases_reverse = tx.open_multimap_table(ALIASES_TABLE_REVERSE)?;
-            let mut labels = tx.open_table(LABELS_TABLE)?;
+            let mut aliases = tx.open_table(ALIASES_TABLE).into_result()?;
+            let mut aliases_reverse = tx
+                .open_multimap_table(ALIASES_TABLE_REVERSE)
+                .into_result()?;
+            let mut labels = tx.open_table(LABELS_TABLE).into_result()?;
 
             // remove each alias
-            for alias in aliases_reverse.remove_all(collection_id.as_str())? {
-                aliases.remove(alias?.value())?;
+            for alias in aliases_reverse
+                .remove_all(collection_id.as_str())
+                .into_result()?
+            {
+                aliases.remove(alias.into_result()?.value()).into_result()?;
             }
 
             // remove the label
-            labels.remove(collection_id.as_str())?;
+            labels.remove(collection_id.as_str()).into_result()?;
 
             drop(aliases);
             drop(aliases_reverse);
             drop(labels);
 
-            tx.commit()?;
+            tx.commit().into_result()?;
 
             Ok(())
         })
@@ -775,7 +797,9 @@ impl<'a> SecretStore<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::slugify;
+    use std::path::PathBuf;
+
+    use super::*;
 
     // Validation: slugify lowercases ASCII words and joins them
     // with single underscores. These outputs are collection IDs on
@@ -808,5 +832,192 @@ mod tests {
         assert_eq!(slugify("!!!"), "");
         assert_eq!(slugify("café"), "caf_");
         assert_eq!(slugify("naïve vault"), "na_ve_vault");
+    }
+
+    // ---- store-level tests: tempdir-backed PasswordStore, no gpg ----
+
+    fn unique_temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "qompass-hold-store-test-{}-{}",
+            std::process::id(),
+            tag
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp store dir");
+        dir
+    }
+
+    async fn test_store(tag: &str) -> (PathBuf, SecretStore<'static>) {
+        let dir = unique_temp_dir(tag);
+        let pass: &'static PasswordStore =
+            Box::leak(Box::new(PasswordStore::for_test(dir.clone())));
+        let store = SecretStore::new(pass).await.expect("open test store");
+        (dir, store)
+    }
+
+    // Validation: a created collection is listed, carries its label,
+    // and resolves through its alias in both directions.
+    #[tokio::test]
+    async fn collection_create_label_alias_roundtrip() {
+        let (dir, store) = test_store("roundtrip").await;
+        let id = store
+            .create_collection(
+                Some("Test Collection".to_owned()),
+                Some("default".to_owned()),
+            )
+            .await
+            .expect("create collection");
+
+        assert!(store.collections().await.contains(&id));
+        let arc_id = Arc::new(id.clone());
+        assert_eq!(
+            store.get_label(arc_id.clone()).await.unwrap(),
+            "Test Collection"
+        );
+        assert_eq!(
+            store
+                .get_alias(Arc::new("default".to_owned()))
+                .await
+                .unwrap(),
+            id
+        );
+        assert_eq!(
+            store
+                .list_aliases_for_collection(arc_id.clone())
+                .await
+                .unwrap(),
+            vec!["default".to_owned()]
+        );
+        assert_eq!(
+            store
+                .list_all_aliases()
+                .await
+                .unwrap()
+                .get(&id)
+                .map(Vec::as_slice),
+            Some(["default".to_owned()].as_slice())
+        );
+
+        store
+            .set_label(arc_id.clone(), "Renamed".to_owned())
+            .await
+            .unwrap();
+        assert_eq!(store.get_label(arc_id).await.unwrap(), "Renamed");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Lifecycle: after deletion the collection is gone from the
+    // listing and its label no longer resolves.
+    #[tokio::test]
+    async fn collection_delete_removes_it() {
+        let (dir, store) = test_store("delete").await;
+        let id = store
+            .create_collection(Some("Doomed".to_owned()), None)
+            .await
+            .unwrap();
+        let arc_id = Arc::new(id.clone());
+        store.delete_collection(arc_id.clone()).await.unwrap();
+        assert!(!store.collections().await.contains(&id));
+        assert!(store.get_label(arc_id).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Adversarial: lookups for collections and aliases that were
+    // never created are errors, not empty successes.
+    #[tokio::test]
+    async fn unknown_collection_and_alias_lookups_error() {
+        let (dir, store) = test_store("unknown").await;
+        assert!(store.get_label(Arc::new("nope".to_owned())).await.is_err());
+        assert!(store.get_alias(Arc::new("nope".to_owned())).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn populate_search_db(db: &Database) {
+        let tx = db.begin_write().expect("begin write");
+        {
+            let mut fwd = tx.open_multimap_table(ATTRIBUTES_TABLE).expect("fwd table");
+            fwd.insert(("service", "mail"), "secret-1").expect("fwd 1");
+            fwd.insert(("service", "calendar"), "secret-2")
+                .expect("fwd 2");
+            fwd.insert(("user", "matt"), "secret-1").expect("fwd 3");
+            let mut rev = tx.open_table(ATTRIBUTES_TABLE_REVERSE).expect("rev table");
+            rev.insert(
+                "secret-1",
+                [("service", "mail"), ("user", "matt")]
+                    .into_iter()
+                    .collect::<HashMap<_, _>>(),
+            )
+            .expect("rev 1");
+            rev.insert(
+                "secret-2",
+                [("service", "calendar")]
+                    .into_iter()
+                    .collect::<HashMap<_, _>>(),
+            )
+            .expect("rev 2");
+        }
+        tx.commit().expect("commit");
+    }
+
+    fn attrs(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    // Validation: attribute search matches on a subset of a secret's
+    // attributes and returns exactly the matching secret IDs.
+    #[tokio::test]
+    async fn search_collection_matches_attribute_subsets() {
+        let dir = unique_temp_dir("search");
+        let pass = PasswordStore::for_test(dir.clone());
+        let db = open_db(&pass, "search-fixture.redb").await.unwrap();
+        populate_search_db(&db);
+
+        assert_eq!(
+            search_collection(&attrs(&[("service", "mail")]), &db).unwrap(),
+            vec!["secret-1".to_owned()]
+        );
+        assert_eq!(
+            search_collection(&attrs(&[("service", "mail"), ("user", "matt")]), &db).unwrap(),
+            vec!["secret-1".to_owned()]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Adversarial: a non-matching value in any attribute excludes
+    // the secret; unknown keys match nothing; an empty attribute set
+    // matches nothing (the free function's contract -- the store
+    // level search_all_collections owns the match-all case); and a
+    // database whose tables were never created searches as empty,
+    // not as an error.
+    #[tokio::test]
+    async fn search_collection_excludes_and_empty_cases() {
+        let dir = unique_temp_dir("search-adv");
+        let pass = PasswordStore::for_test(dir.clone());
+        let db = open_db(&pass, "search-fixture.redb").await.unwrap();
+        populate_search_db(&db);
+
+        assert!(
+            search_collection(&attrs(&[("service", "mail"), ("user", "eve")]), &db)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            search_collection(&attrs(&[("unknown", "key")]), &db)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(search_collection(&attrs(&[]), &db).unwrap().is_empty());
+
+        let empty_db = open_db(&pass, "never-populated.redb").await.unwrap();
+        assert!(
+            search_collection(&attrs(&[("service", "mail")]), &empty_db)
+                .unwrap()
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

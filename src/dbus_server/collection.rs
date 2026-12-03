@@ -2,10 +2,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 use zbus::{
-    Connection, ObjectServer, fdo, interface,
-    message::Header,
+    Connection, Dict, ObjectPath, ObjectServer, Variant as Value, fdo, interface, message::Header,
     object_server::SignalEmitter,
-    zvariant::{Dict, ObjectPath, Value},
 };
 
 use crate::{
@@ -106,7 +104,7 @@ impl Collection<'static> {
         properties: HashMap<String, Value<'_>>,
         secret: Secret,
         replace: bool,
-        #[zbus(signal_context)] signal_context: SignalEmitter<'_>,
+        #[zbus(signal_emitter)] signal_context: SignalEmitter<'_>,
         #[zbus(object_server)] object_server: &ObjectServer,
         #[zbus(header)] header: Header<'_>,
     ) -> Result<(ObjectPath<'_>, ObjectPath<'_>)> {

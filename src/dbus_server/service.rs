@@ -3,10 +3,8 @@ use std::{collections::HashMap, sync::Arc};
 
 use nanoid::nanoid;
 use zbus::{
-    Connection, ObjectServer, fdo, interface,
-    message::Header,
-    object_server::SignalEmitter,
-    zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value},
+    Connection, ObjectPath, ObjectServer, OwnedObjectPath, OwnedVariant as OwnedValue,
+    Variant as Value, fdo, interface, message::Header, object_server::SignalEmitter,
 };
 
 use crate::{
@@ -134,7 +132,7 @@ impl Service<'static> {
         &self,
         properties: HashMap<String, OwnedValue>,
         alias: String,
-        #[zbus(signal_context)] signal: SignalEmitter<'_>,
+        #[zbus(signal_emitter)] signal: SignalEmitter<'_>,
         #[zbus(object_server)] object_server: &ObjectServer,
     ) -> Result<(ObjectPath<'_>, ObjectPath<'_>)> {
         let label: Option<String> = properties
@@ -291,9 +289,9 @@ impl Service<'static> {
                     if let Some(path) = secret_alias_path(&*alias, &secret)
                         && let Some(item) =
                             try_interface(object_server.interface::<_, Item>(&path).await)?
-                        {
-                            object_server.at(&path, item.get().await.to_owned()).await?;
-                        }
+                    {
+                        object_server.at(&path, item.get().await.to_owned()).await?;
+                    }
                 }
             }
 

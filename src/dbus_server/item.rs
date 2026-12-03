@@ -1,8 +1,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 use zbus::{
-    Connection, ObjectServer, fdo, interface, message::Header, object_server::InterfaceDeref,
-    zvariant::ObjectPath,
+    Connection, ObjectPath, ObjectServer, fdo, interface, message::Header,
+    object_server::InterfaceDeref,
 };
 
 use crate::{

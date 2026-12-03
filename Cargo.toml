@@ -1,6 +1,6 @@
 [package]
 name = "qompass-hold"
-version = "0.1.0"
+version = "0.1.1"
 authors = ["Matt A. Porter <map@qompass.ai>"]
 edition = "2024"
 license = "Apache-2.0"
@@ -11,7 +11,7 @@ documentation = "https://docs.rs/qompass-hold"
 
 [dependencies]
 futures-util = "0.3.31"
-nanoid = "0.4.0"
+nanoid = "0.5"
 redb = "2.5.0"
 serde = "1.0.219"
 tokio = { version = "1.44.2", features = [
@@ -20,8 +20,9 @@ tokio = { version = "1.44.2", features = [
   "rt-multi-thread",
   "macros",
   "process",
+  "io-util",
 ] }
-zbus = { version = "5.6.0", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "service", "proxy"] }
 
 [profile.release]
 codegen-units = 1

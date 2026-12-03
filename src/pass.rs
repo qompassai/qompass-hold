@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     env,
+    ffi::OsStr,
     fs::{FileType, Metadata},
     io::{self, ErrorKind},
     path::{Path, PathBuf},
@@ -26,6 +27,19 @@ pub struct PasswordStore {
 }
 
 impl PasswordStore {
+    /// Build a store rooted at `directory` without consulting the
+    /// environment or a `.gpg-id` file. Test-only: production code
+    /// goes through `from_env`.
+    #[cfg(test)]
+    pub(crate) fn for_test(directory: PathBuf) -> Self {
+        Self {
+            directory,
+            gpg_opts: None,
+            file_mode: 0o600,
+            dir_mode: 0o700,
+        }
+    }
+
     /// Initialize this PasswordStore instance from env vars
     pub fn from_env() -> Result<Self> {
         let mut env: HashMap<String, String> = env::vars().collect();
@@ -63,7 +77,7 @@ impl PasswordStore {
         let mut path = self.directory.join(path);
 
         // add .gpg to the end if necessary
-        if !path.ends_with(".gpg") {
+        if path.extension() != Some(OsStr::new("gpg")) {
             let os_str = path.as_mut_os_string();
             os_str.push(".gpg");
         };
@@ -253,5 +267,71 @@ impl PasswordStore {
     /// recursively remove a dir
     pub async fn remove_dir(&self, dir: impl AsRef<Path>) -> Result {
         Ok(remove_dir_all(self.directory.join(dir)).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn unique_temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "qompass-hold-pass-test-{}-{}",
+            std::process::id(),
+            tag
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp store dir");
+        dir
+    }
+
+    // Validation: secret paths join onto the store root and gain
+    // exactly one `.gpg` suffix.
+    #[test]
+    fn full_secret_path_joins_root_and_adds_gpg_suffix() {
+        let store = PasswordStore::for_test(PathBuf::from("/tmp/qh-store"));
+        assert_eq!(
+            store.get_full_secret_path("login/example"),
+            PathBuf::from("/tmp/qh-store/login/example.gpg")
+        );
+        assert_eq!(
+            store.get_full_secret_path("login/example.gpg"),
+            PathBuf::from("/tmp/qh-store/login/example.gpg")
+        );
+    }
+
+    // Validation: the `.gpg-id` at the store root is found from a
+    // nested secret directory, and its contents are trimmed.
+    #[tokio::test]
+    async fn gpg_id_found_from_nested_dir() {
+        let dir = unique_temp_dir("gpg-id");
+        fs::write(dir.join(".gpg-id"), "  TESTKEY123\n").unwrap();
+        let store = PasswordStore::for_test(dir.clone());
+        let id = store
+            .get_gpg_id(dir.join("nested/deeper"))
+            .await
+            .expect("gpg id at store root");
+        assert_eq!(id, "TESTKEY123");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Adversarial: with no `.gpg-id` in the store, lookup fails with
+    // NotInitialized -- and a `.gpg-id` OUTSIDE the store root (in a
+    // parent directory) must not be picked up: the ancestor walk
+    // stops at the store boundary.
+    #[tokio::test]
+    async fn gpg_id_missing_or_outside_store_is_not_initialized() {
+        let base = unique_temp_dir("gpg-id-outside");
+        let store_dir = base.join("store");
+        fs::create_dir_all(&store_dir).unwrap();
+        fs::write(base.join(".gpg-id"), "OUTSIDEKEY").unwrap();
+        let store = PasswordStore::for_test(store_dir.clone());
+        let err = store
+            .get_gpg_id(store_dir.join("nested"))
+            .await
+            .expect_err("no gpg id inside the store");
+        assert!(matches!(err, Error::NotInitialized), "got {err:?}");
+        let _ = fs::remove_dir_all(&base);
     }
 }
