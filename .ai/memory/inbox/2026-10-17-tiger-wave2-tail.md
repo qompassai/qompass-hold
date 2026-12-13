@@ -1,3 +1,8 @@
+---
+origin_lane: qompassai
+content_label: sfw
+---
+
 # Wave-1 tail bundle (Decision 7f) — strict-clippy burndown, 2026-10-17
 
 Warnings: 140 -> 16 (both targets counted; 70 -> 8 unique).
